@@ -4,7 +4,7 @@ main.py - 程序入口
 运行方式：
     python main.py
 
-前提：本地已安装并启动 Ollama，且已拉取 qwen2.5:7b 模型。
+前提：本地已安装并启动 Ollama，且已拉取 gemma4:e4b 模型。
 详细步骤见 README.md。
 """
 
@@ -80,9 +80,10 @@ def warmup_model(model: str) -> None:
 
 def main():
     ollama_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
-    # qwen2.5:7b (4.7GB) 在 Mac Air 上能稳定驻留内存，推荐使用。
-    # gemma4:e4b (9.6GB) 需要 16GB+ 内存才能稳定运行，容易触发 502。
-    model = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
+    # gemma4:e4b (9.6GB) 在 16GB 内存机器上可用，但多轮 Agent 任务负载较高时
+    # 偶尔可能触发 502。如遇到该问题，可在 .env 中把 OLLAMA_MODEL 切回
+    # qwen2.5:7b (4.7GB)，它在 Mac Air 上能更稳定地驻留内存。
+    model = os.getenv("OLLAMA_MODEL", "gemma4:e4b")
 
     # ── 启动前检查 ────────────────────────────────────
     print("🔍 检测 Ollama 服务...")

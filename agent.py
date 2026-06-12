@@ -5,9 +5,9 @@ agent.py - Agent 核心循环（提示词注入工具调用版）
   思考（Thought）→ 行动（Action）→ 观察（Observation）→ 重复，直到任务完成
 
 工具调用方式：提示词注入（Prompt Injection）
-  不使用 ollama/openai 的 tools 参数（qwen2.5:7b 通过 ollama 库传 tools 不稳定，
-  会触发 502）。改为在 system prompt 里描述工具格式，让模型用 JSON 文本回复，
-  再由代码解析执行。这种方式与模型的 API 格式完全无关，兼容性最强。
+  不使用 ollama/openai 的 tools 参数（在 qwen2.5:7b / gemma4:e4b 上通过 ollama 库传
+  tools 都不稳定，会触发 502）。改为在 system prompt 里描述工具格式，让模型用 JSON
+  文本回复，再由代码解析执行。这种方式与模型的 API 格式完全无关，兼容性最强。
 """
 
 import json
@@ -53,7 +53,7 @@ SYSTEM_PROMPT = f"""你是一个专业的数据分析 Agent。
 
 
 class DataAnalysisAgent:
-    def __init__(self, model: str = "qwen2.5:7b"):
+    def __init__(self, model: str = "gemma4:e4b"):
         self.model = model
 
     # ── LLM 调用 ─────────────────────────────────────────────────────
@@ -61,7 +61,7 @@ class DataAnalysisAgent:
         """
         直接用 requests 调用 Ollama HTTP API（/api/chat）。
 
-        不使用 ollama 库或 openai 库——两者在 qwen2.5:7b 上均可能触发 502。
+        不使用 ollama 库或 openai 库——两者在 qwen2.5:7b / gemma4:e4b 上均可能触发 502。
         requests 是最底层的调用方式，与命令行 `ollama run` 走相同的 HTTP 路径。
 
         keep_alive=-1：防止 Ollama 在请求间隔卸载模型。
@@ -88,8 +88,8 @@ class DataAnalysisAgent:
             raise RuntimeError(
                 f"Ollama 返回 HTTP 错误：{e}\n"
                 f"  当前模型：{self.model}\n"
-                f"  内存不足时请在 .env 中换用更小模型：\n"
-                f"    OLLAMA_MODEL=qwen2.5:7b   （约 5GB，Mac Air 推荐）\n"
+                f"  如果是 gemma4:e4b 在多轮任务中触发 502，内存不足时请在 .env 中换用更小模型：\n"
+                f"    OLLAMA_MODEL=qwen2.5:7b   （约 5GB，Mac Air 推荐，更稳定）\n"
                 f"    OLLAMA_MODEL=qwen2.5:1.5b  （约 1GB，最小内存需求）"
             ) from e
         except (KeyError, ValueError) as e:

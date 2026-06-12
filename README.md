@@ -11,10 +11,10 @@
 
 1. 前往 [ollama.com](https://ollama.com) 下载并安装 Ollama（支持 macOS / Windows / Linux）
 
-2. 拉取模型（qwen2.5:7b 约 4.7 GB，首次下载需要等待）：
+2. 拉取模型（gemma4:e4b 约 9.6 GB，首次下载需要等待）：
 
    ```bash
-   ollama pull qwen2.5:7b
+   ollama pull gemma4:e4b
    ```
 
 3. 启动 Ollama 服务（安装后通常会自动运行，也可以手动启动）：
@@ -27,7 +27,7 @@
 
    ```bash
    curl http://localhost:11434/api/tags
-   # 应该返回包含 qwen2.5:7b 的 JSON
+   # 应该返回包含 gemma4:e4b 的 JSON
    ```
 
 ### 第二步：安装 Python 依赖
@@ -73,15 +73,19 @@ python main.py
 | 速度 | 取决于本机 GPU/CPU | 通常更快（云端算力）|
 | 模型能力 | 7B 参数，够用 | 更强的大模型 |
 
-**推荐模型**：`qwen2.5:7b`
-- 阿里巴巴开源，中文理解能力强
-- 7B 参数在 CPU 上也能运行，有 GPU 更快
+**当前默认模型**：`gemma4:e4b`
+- 9.6 GB，中文理解和生成质量更好
+- 需要 16GB+ 内存；多轮 Agent 任务负载较高时偶尔可能触发 502
 
 **其他可选模型**：
 ```bash
+ollama pull qwen2.5:7b     # 约 4.7 GB，Mac Air 8GB/16GB 更稳定，502 时可切换回此模型
 ollama pull qwen2.5:1.5b   # 约 1 GB，内存极少时用
 ollama pull llama3.1:8b    # Meta 出品，英文能力强
 ```
+
+> 如果运行中遇到 Ollama 返回 502 错误，编辑 `.env`，把 `OLLAMA_MODEL` 改为
+> `qwen2.5:7b` 即可，代码无需修改。
 
 ---
 
@@ -113,7 +117,7 @@ ollama pull llama3.1:8b    # Meta 出品，英文能力强
 
 ### 关键机制：提示词注入工具调用
 
-本项目**不使用** Ollama 的原生 `tools` 参数（在 qwen2.5:7b 上不稳定），改为更可靠的**提示词注入**方式：
+本项目**不使用** Ollama 的原生 `tools` 参数（在 qwen2.5:7b / gemma4:e4b 上都不稳定），改为更可靠的**提示词注入**方式：
 
 **第一步 — 在 system prompt 里描述工具格式**：
 
@@ -155,7 +159,7 @@ import requests
 resp = requests.post(
     "http://127.0.0.1:11434/api/chat",
     json={
-        "model": "qwen2.5:7b",
+        "model": "gemma4:e4b",
         "messages": history,
         "stream": False,
         "keep_alive": -1,   # 防止模型在请求间隔被卸载
@@ -245,6 +249,52 @@ for block in response.content:
 
 ---
 
+## 5. 另一个 Agent：热点文章生成（HotArticleAgent）
+
+除了上面的通用 ReAct Agent（`agent.py`），项目里还有一个**编排式（Orchestration）Agent**，
+用于自动生成热点分析文章：`agents/hot_agent.py`，入口是 `hot_main.py`。
+
+```bash
+python hot_main.py
+```
+
+### 与 ReAct Agent 的区别
+
+| 项目 | `agent.py`（ReAct） | `agents/hot_agent.py`（编排式） |
+|------|---------------------|----------------------------------|
+| 工具调用方式 | LLM 自主决定调用哪个工具、何时结束 | 流程固定，代码直接按步骤调度 |
+| LLM 的角色 | 全程决策（规划 + 执行） | 只负责"理解和生成"（筛选话题、写文章） |
+| 网页抓取 | 单个通用 `fetch_webpage(url)`，按任务需要调用 | 5 个平台专用抓取函数，**并发**执行 |
+
+### 完整流程
+
+```
+步骤1：并发抓取 5 个平台热榜（每个平台一个线程）
+  ├── fetch_weibo_hot()       微博热搜
+  ├── fetch_zhihu_hot()       知乎热榜
+  ├── fetch_toutiao_hot()     今日头条
+  ├── fetch_hackernews_hot()  Hacker News
+  └── fetch_gossip_hot()      娱乐八卦（多来源降级抓取）
+        │
+        ▼ 合并所有热点，标注来源平台
+步骤2：调用 LLM (select_topics) 从所有热点中筛选 Top N 个有价值的话题
+        │
+        ▼
+步骤3：对每个话题调用 LLM (write_article) 生成 800-1200 字深度文章
+        │
+        ▼
+步骤4：保存为 Markdown 文件到 output/ 目录（save_article）
+        │
+        ▼
+步骤5：打印汇总报告（耗时、成功篇数、文件路径）
+```
+
+抓取阶段用 `threading` 并发执行 5 个平台的请求，互不阻塞，整体耗时取决于最慢的那个平台
+（而不是 5 个平台耗时之和）。`fetch_gossip_hot()` 内部还做了多来源降级：优先从微博热搜里
+按关键词过滤娱乐话题，失败则依次尝试抖音热点榜、百度热搜聚合接口。
+
+---
+
 ## 项目文件说明
 
 ```
@@ -252,11 +302,16 @@ agent/
 ├── main.py          # 入口：启动检查、模型预热、启动 Agent
 ├── agent.py         # 核心：ReAct 循环、调用 Ollama API、解析 JSON、分发工具
 ├── tools.py         # 工具：fetch_webpage / analyze_data / save_report
+├── hot_main.py      # 入口：热点文章生成 Agent（HotArticleAgent）
+├── agents/
+│   ├── hot_agent.py  # 编排式 Agent：并发抓取热榜 → 筛选话题 → 生成文章
+│   └── hot_tools.py  # 工具：各平台热榜抓取、LLM 筛选/生成、文章保存
 ├── requirements.txt # 依赖列表
 ├── .env.example     # 配置模板（模型名称等）
 ├── .env             # 你的真实配置（不要提交到 Git！）
 ├── run.sh           # 一键运行脚本（自动创建虚拟环境）
-└── reports/         # 自动创建，存放 Agent 生成的报告
+├── reports/         # 自动创建，存放 ReAct Agent 生成的报告
+└── output/          # 自动创建，存放热点文章生成 Agent 的文章
 ```
 
 ---
